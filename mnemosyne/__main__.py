@@ -57,6 +57,31 @@ def _get_vault(cfg: Config):
         return None
 
 
+def _prompt_sudo() -> str:
+    """Read a sudo code without echoing it on the terminal."""
+    try:
+        import termios, tty
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        try:
+            tty.setraw(fd)
+            return sys.stdin.readline().rstrip("\n")
+        finally:
+            termios.tcsetattr(fd, termios.TCSANOW, old)
+    except Exception:
+        import getpass
+        return getpass.getpass("🔐 sudo code: ")
+
+
+def _resolve_sudo(value: str | None) -> str | None:
+    """Normalize the --sudo argument into a code; None means 'on demand'."""
+    if value is None:
+        return None
+    if value is True:
+        return _prompt_sudo().strip() or None
+    return value.strip() or None
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="mnemosyne",
@@ -82,11 +107,15 @@ def _build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("list", help="List memories")
     a.add_argument("--tier", choices=["usual", "sensitive"], default=None)
     a.add_argument("--limit", type=int, default=50)
+    a.add_argument("--sudo", nargs="?", const=True, default=None, metavar="CODE",
+                   help="Unlock the confidential tier; prompt for CODE if omitted")
 
     a = sub.add_parser("search", help="Search memories")
     a.add_argument("query", help="Search query (substring match on text/tags)")
     a.add_argument("--tier", choices=["usual", "sensitive"], default=None)
     a.add_argument("--limit", type=int, default=20)
+    a.add_argument("--sudo", nargs="?", const=True, default=None, metavar="CODE",
+                   help="Unlock the confidential tier; prompt for CODE if omitted")
 
     a = sub.add_parser("forget", help="Delete a memory (soft by default)")
     a.add_argument("id", help="Memory id")
@@ -110,6 +139,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     a = sub.add_parser("hook", help="Tail a transcript log and auto-save messages")
     a.add_argument("path", help="Path to a transcription log (Hermes-style)")
+
+    s = sub.add_parser("sudo", help="Manage the confidential-recall sudo gate")
+    s.add_argument("action", choices=["on", "off"],
+                   help="'on <token>' enables the gate; 'off' disables it")
+    s.add_argument("token", nargs="?", default=None,
+                   help="Sudo code/token; required with 'on'")
     return p
 
 
@@ -138,7 +173,11 @@ def _print_mem(mem) -> None:
 
 def cmd_list(args) -> int:
     cfg, store = _load_store()
-    for m in store.list_memories(tier=args.tier, limit=args.limit):
+    sudo_token = None
+    if cfg.sudo_enabled:
+        sudo_token = _resolve_sudo(args.sudo)
+    for m in store.list_memories(tier=args.tier, limit=args.limit,
+                                 sudo_token=sudo_token):
         _print_mem(m)
     return 0
 
@@ -183,7 +222,11 @@ def cmd_add(args) -> int:
 def cmd_search(args) -> int:
     cfg, store = _load_store()
     vault = _get_vault(cfg)
-    for m in store.search(args.query, tier=args.tier, vault=vault):
+    sudo_token = None
+    if cfg.sudo_enabled:
+        sudo_token = _resolve_sudo(args.sudo)
+    for m in store.search(args.query, tier=args.tier, vault=vault,
+                          sudo_token=sudo_token):
         _print_mem(m)
         print(f"    score={m.score:.2f}")
     return 0
@@ -281,6 +324,25 @@ def cmd_hook(args) -> int:
     return 0
 
 
+def cmd_sudo(args) -> int:
+    """Manage the confidential-recall sudo gate."""
+    cfg, _ = _load_store()
+    if args.action == "off":
+        cfg._cfg["sudo_enabled"] = False
+        cfg._cfg["sudo_salt"] = None
+        cfg._cfg["sudo_hash"] = None
+        cfg.save()
+        print("sudo gate off")
+        return 0
+    if args.token is None:
+        print("usage: mnemosyne sudo on <CODE>", file=sys.stderr)
+        return 1
+    cfg.set_sudo(args.token)
+    cfg.save()
+    print("sudo gate on -- confidential tier now needs a verified sudo code to recall")
+    return 0
+
+
 # ------------------------------------------------------------------- main
 def main(argv=None) -> int:
     parser = _build_parser()
@@ -303,6 +365,7 @@ dispatch = {
     "export": cmd_export,
     "freeze": cmd_freeze,
     "hook": cmd_hook,
+    "sudo": cmd_sudo,
 }
 
 

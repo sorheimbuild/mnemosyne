@@ -26,6 +26,10 @@ from .model import Memory, FoundMemory
 SEARCHABLE_FIELDS = ("text", "tags")
 
 
+class SudoDeniedError(Exception):
+    """Raised when a sudo code does not unlock confidential-tier recall."""
+
+
 class Store:
     def __init__(self, config: Config | None = None):
         self.config = config or Config()
@@ -132,7 +136,8 @@ class Store:
         row = self._find_by_id(rid)
         return self._row_to_mem(row) if row else None
 
-    def list_memories(self, tier: str | None = None, limit: int = 100) -> list[Memory]:
+    def list_memories(self, tier: str | None = None, limit: int = 100,
+                      sudo_token: str | None = None) -> list[Memory]:
         sql = "select * from memories where deleted = 0"
         args: list[Any] = []
         if tier:
@@ -141,14 +146,25 @@ class Store:
         sql += " order by updated_at desc limit ?"
         args.append(limit)
         rows = self.conn.execute(sql, args).fetchall()
-        return [self._row_to_mem(r) for r in rows]
+        out: list[Memory] = []
+        for r in rows:
+            mem = self._row_to_mem(r)
+            if mem.tier == "sensitive" and sudo_token is None:
+                continue  # on-demand: confidential tier stays hidden until verified
+            out.append(mem)
+        return out
 
     def search(self, query: str, tier: str | None = None,
-               limit: int = 20, vault=None) -> list[FoundMemory]:
+               limit: int = 20, vault=None,
+               sudo_token: str | None = None) -> list[FoundMemory]:
         """Search non-deleted memories containing `query` (case-insensitive).
 
         Sensitive-tier rows are decrypted on the fly when a ``vault`` is supplied
         (local CLI always passes one); without a vault, sensitive rows are skipped.
+
+        Confidential recall gate (on demand + sudo verification): sensitive-tier
+        rows are returned only after a valid sudo code is supplied. Without a code,
+        sensitive rows stay hidden on demand; a wrong code raises SudoDeniedError.
         """
         sql = "select * from memories where deleted = 0"
         args: list[Any] = []
@@ -158,8 +174,15 @@ class Store:
         rows = self.conn.execute(sql, args).fetchall()
 
         out: list[FoundMemory] = []
+        reveal_sensitive = False
+        if sudo_token is not None:
+            if not self.config.verify_sudo(sudo_token):
+                raise SudoDeniedError("sudo verification failed")
+            reveal_sensitive = True
         for r in rows:
             mem = self._row_to_mem(r)
+            if mem.tier == "sensitive" and not reveal_sensitive:
+                continue
             if mem.tier == "sensitive" and vault is not None:
                 try:
                     mem.text = vault.safe_retrieve(mem.text)

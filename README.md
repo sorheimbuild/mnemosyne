@@ -121,8 +121,11 @@ mnemosyne hook ~/.cache/telegram-transcript.log
 | `init` | Create the data dir, default config and secret key |
 | `add "text" [--tier usual\|sensitive] [--tags a,b] [--raw]` | Add a memory |
 | `list [--tier]` | List memories |
-| `search QUERY [--tier]` | Search (sensible for both tiers) |
-| `forget ID [--hard]` | Soft-delete (recoverable) or hard-delete |
+|| `search QUERY [--tier] [--sudo <code>]` | Search (sensible for both tiers); `--sudo` unlocks confidential tier |
+|| `list [--tier] [--sudo <code>]` | List memories; `--sudo` unlocks confidential tier |
+|| `sudo on <CODE>` | Enable the confidential-recall sudo gate (stores salted hash) |
+|| `sudo off` | Disable the sudo gate |
+|| `forget ID [--hard]` | Soft-delete (recoverable) or hard-delete |
 | `prune [--after-days N]` | Purge old dead memories (0 = everything soft-deleted) |
 | `stats` | Memory statistics |
 | `import FILE` | Ingest a Hermes log / `.txt` / `.jsonl` |
@@ -142,6 +145,32 @@ mnemosyne hook ~/.cache/telegram-transcript.log
   replaces, that pattern.
 
 ---
+
+## Confidential recall (sudo gate)
+
+Sensitive-tier memories are stored as encrypted blobs, but by default the CLI will
+still return them in search and list results (it only decrypts; it does not hide).
+To prevent accidental disclosure of your most private data, Mnemosyne ships a
+**sudo gate**:
+
+- `mnemosyne sudo on <CODE>` — enable the gate. Stores a salted SHA-256 of `<CODE>`
+  (never the raw code itself). The gate is now active.
+- `mnemosyne search "query" [--sudo <code>]` — reveal `sensitive` memories only when
+  `<code>` matches the stored sudo code. Without `--sudo`, or with a wrong code,
+  sensitive memories are hidden on demand; a wrong code raises an explicit denial.
+- `mnemosyne sudo off` — disable the gate.
+
+Example:
+```bash
+mnemosyne sudo on your-secret-sudo-code
+mnemosyne search "phone"
+# -> only `usual` memories; the phone number stays hidden
+mnemosyne search "phone" --sudo your-secret-sudo-code
+# -> the phone number, decrypted and returned
+```
+
+The gate is enforced in the store itself, so any future backend that reads
+confidential data inherits the boundary automatically.
 
 ## Project layout
 
