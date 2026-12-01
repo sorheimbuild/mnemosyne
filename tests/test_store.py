@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from mnemosyne.config import Config
 from mnemosyne import get_backend
-from mnemosyne.store import Store
+from mnemosyne.store import Store, SudoDeniedError
 
 BACKEND = get_backend("rule")
 
@@ -53,10 +53,31 @@ def test_sensitive_encrypted_at_rest():
     assert m.text.startswith("gAAAAA")
 
 
-def test_sensitive_search_decrypts():
+def test_sensitive_search_requires_sudo():
     store = make_store()
     m = store.add("secret phone 555", "sensitive", source="t", confidence=1.0)
+    cfg = store.config
+    cfg.set_sudo("secret-token")
+    # without a code, confidential tier stays hidden on demand
     found = store.search("555", tier="sensitive", vault=store.vault)
+    assert len(found) == 0
+    # a wrong code is denied outright
+    try:
+        store.search("555", tier="sensitive", vault=store.vault, sudo_token="wrong-code")
+        assert False, "expected SudoDeniedError"
+    except SudoDeniedError:
+        pass
+    # a correct code reveals and decrypts
+    found = store.search("555", tier="sensitive", vault=store.vault, sudo_token="secret-token")
+    assert len(found) == 1
+    assert "555" in found[0].text
+
+
+def test_sensitive_search_decrypts_with_sudo() -> None:
+    store = make_store()
+    store.add("secret phone 555", "sensitive", source="t", confidence=1.0)
+    store.config.set_sudo("tok")
+    found = store.search("555", tier="sensitive", vault=store.vault, sudo_token="tok")
     assert len(found) == 1
     assert "555" in found[0].text
 
