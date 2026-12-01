@@ -1,0 +1,6 @@
+{
+  "data_dir": "~/.mnemosyne/data",
+  "sensitive_key_path": null,
+  "prune_after_days": 30,
+  "extractor": "rule"
+}

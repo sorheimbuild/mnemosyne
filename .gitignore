@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+*.egg
+.pytest_cache/
+.mnemosyne/data/           # runtime state (seeded from config/examples)
+mnemosyne.egg-info/
+*.pyc
+
+# OS / editor
+.DS_Store
+Thumbs.db
